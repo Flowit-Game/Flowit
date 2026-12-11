@@ -21,6 +21,9 @@ import com.bytehamster.flowitgame.object.ObjectFactory;
 import com.bytehamster.flowitgame.object.Plane;
 import com.bytehamster.flowitgame.object.TextureCoordinates;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
+
 public class GameState extends State {
     @SuppressLint("StaticFieldLeak")
     private static GameState instance;
@@ -34,19 +37,27 @@ public class GameState extends State {
     private Plane left;
     private Plane right;
     private Plane restart;
+    private Plane undo;
+    private Plane redo;
     private Plane stepsLabel;
     private Plane stepsImproved;
     private Plane solved;
     private Plane headerBackground;
+    private Plane footerBackground;
+    private Number levelNumber;
     private Number stepsUsed;
     private Number stepsBest;
     private Number stepsOptimal;
+    private final Deque<Field[][]> undoStack = new ArrayDeque<>();
+    private final Deque<Field[][]> redoStack = new ArrayDeque<>();
     private boolean isFilling = false;
     private boolean won = false;
     private float topBarHeight;
+    private float bottomBarHeight;
     private float topButtonSize;
     private float topButtonY;
     private float topBarPadding;
+    private float bottomButtonY;
     private float stepsUsedCurrentYDelta;
     private float stepsUsedBestYDelta;
     private float stepsOptimalYDelta;
@@ -71,9 +82,11 @@ public class GameState extends State {
     @Override
     protected void initialize(GLRenderer glRenderer) {
         topBarHeight = glRenderer.getWidth() / (8 * 0.6f + 6 * 0.2f);
+        bottomBarHeight = topBarHeight;
         topButtonSize = 0.6f * topBarHeight;
         topBarPadding = 0.2f * topBarHeight;
         topButtonY = glRenderer.getHeight() - topButtonSize - topBarPadding;
+        bottomButtonY = topBarPadding;
         stepsUsedCurrentYDelta = topButtonSize * 0.6f;
         stepsUsedBestYDelta = topButtonSize * 0.1f;
         stepsOptimalYDelta = topButtonSize * -0.4f;
@@ -82,6 +95,10 @@ public class GameState extends State {
         headerBackground = new Plane(0, glRenderer.getHeight(), glRenderer.getWidth(), topBarHeight, coordinatesHeader);
         headerBackground.setVisible(false);
         glRenderer.addDrawable(headerBackground);
+
+        footerBackground = new Plane(0, -bottomBarHeight, glRenderer.getWidth(), bottomBarHeight, coordinatesHeader);
+        footerBackground.setVisible(false);
+        glRenderer.addDrawable(footerBackground);
 
         left = ObjectFactory.createSingleBox(0, 10, topButtonSize);
         left.setX(topBarPadding);
@@ -95,11 +112,33 @@ public class GameState extends State {
         right.setVisible(false);
         glRenderer.addDrawable(right);
 
+        levelNumber = new Number();
+        levelNumber.setFontSize(topButtonSize * 0.35f);
+        levelNumber.setX(topButtonSize + 2 * topBarPadding);
+        levelNumber.setY(glRenderer.getHeight() + topBarPadding + 0.25f * topButtonSize);
+        glRenderer.addDrawable(levelNumber);
+
+        float bottomGroupWidth = 3 * topButtonSize + 2 * topBarPadding;
+        float bottomStartX = (glRenderer.getWidth() - bottomGroupWidth) / 2;
+        float bottomHiddenY = -topButtonSize - topBarPadding;
+
+        undo = ObjectFactory.createSingleBox(14, 3, topButtonSize);
+        undo.setX(bottomStartX);
+        undo.setY(bottomHiddenY);
+        undo.setVisible(false);
+        glRenderer.addDrawable(undo);
+
         restart = ObjectFactory.createSingleBox(2, 10, topButtonSize);
-        restart.setX(topButtonSize + 2 * topBarPadding);
-        restart.setY(glRenderer.getHeight() + topBarPadding);
+        restart.setX(bottomStartX + topButtonSize + topBarPadding);
+        restart.setY(bottomHiddenY);
         restart.setVisible(false);
         glRenderer.addDrawable(restart);
+
+        redo = ObjectFactory.createSingleBox(15, 3, topButtonSize);
+        redo.setX(bottomStartX + 2 * (topButtonSize + topBarPadding));
+        redo.setY(bottomHiddenY);
+        redo.setVisible(false);
+        glRenderer.addDrawable(redo);
 
         stepsImproved = ObjectFactory.createSingleBox(4, 10, topBarHeight);
         stepsImproved.setX(5 * topButtonSize + 1.5f * topBarPadding);
@@ -167,7 +206,11 @@ public class GameState extends State {
 
         AnimationFactory.startMoveYTo(left, topButtonY);
         AnimationFactory.startMoveYTo(right, topButtonY);
-        AnimationFactory.startMoveYTo(restart, topButtonY);
+        AnimationFactory.startMoveYTo(levelNumber, topButtonY + 0.25f * topButtonSize);
+        AnimationFactory.startMoveYTo(undo, bottomButtonY);
+        AnimationFactory.startMoveYTo(restart, bottomButtonY);
+        AnimationFactory.startMoveYTo(redo, bottomButtonY);
+        AnimationFactory.startMoveYTo(footerBackground, 0);
         AnimationFactory.startMoveYTo(stepsLabel, topButtonY - 0.75f * topButtonSize);
         AnimationFactory.startMoveYTo(stepsBest, topButtonY + stepsUsedBestYDelta + 0.25f * topButtonSize);
         AnimationFactory.startMoveYTo(stepsUsed, topButtonY + stepsUsedCurrentYDelta + 0.25f * topButtonSize);
@@ -177,6 +220,10 @@ public class GameState extends State {
 
     private void reloadLevel() {
         won = false;
+        undoStack.clear();
+        redoStack.clear();
+        updateUndoRedoIcons();
+        levelNumber.setValue(level.getIndexInPack() + 1);
         stepsUsed.setValue(0);
         if (loadSteps(level.getNumber()) == STEPS_NOT_SOLVED) {
             stepsBest.setValue(Number.VALUE_NAN);
@@ -193,13 +240,13 @@ public class GameState extends State {
         level.reset();
         levelDrawer.setLevel(level);
 
-        float remainingSpace = getScreenHeight() - topBarHeight - levelDrawer.getHeight();
+        float remainingSpace = getScreenHeight() - topBarHeight - bottomBarHeight - levelDrawer.getHeight();
         final float horizontalPaddingDelta = levelDrawer.getBoxSize() / 2;
         float horizontalPadding = horizontalPaddingDelta;
         while (remainingSpace < 0) {
             levelDrawer.setScreenWidth(getScreenWidth() - 2 * horizontalPadding);
             levelDrawer.setX(horizontalPadding);
-            remainingSpace = getScreenHeight() - topBarHeight - levelDrawer.getHeight();
+            remainingSpace = getScreenHeight() - topBarHeight - bottomBarHeight - levelDrawer.getHeight();
             horizontalPadding += horizontalPaddingDelta;
         }
         boardStartY = topBarHeight + remainingSpace / 2;
@@ -273,7 +320,11 @@ public class GameState extends State {
 
         AnimationFactory.startMoveYTo(left, getScreenHeight() + topBarPadding);
         AnimationFactory.startMoveYTo(right, getScreenHeight() + topBarPadding);
-        AnimationFactory.startMoveYTo(restart, getScreenHeight() + topBarPadding);
+        AnimationFactory.startMoveYTo(levelNumber, getScreenHeight() + topBarPadding + 0.25f * topButtonSize);
+        AnimationFactory.startMoveYTo(undo, -topButtonSize - topBarPadding);
+        AnimationFactory.startMoveYTo(restart, -topButtonSize - topBarPadding);
+        AnimationFactory.startMoveYTo(redo, -topButtonSize - topBarPadding);
+        AnimationFactory.startMoveYTo(footerBackground, -bottomBarHeight);
         AnimationFactory.startMoveYTo(solved, getScreenHeight() + topBarPadding);
         AnimationFactory.startMoveYTo(stepsLabel, getScreenHeight() + topBarPadding - 0.75f * topButtonSize);
         AnimationFactory.startMoveYTo(stepsBest, getScreenHeight() + topBarPadding
@@ -326,6 +377,14 @@ public class GameState extends State {
                 level = level.getPack().getLevel(level.getIndexInPack() + 1);
                 reloadLevel();
             }
+        } else if (undo.collides(event, getScreenHeight())) {
+            if (!isFilling) {
+                undoMove();
+            }
+        } else if (redo.collides(event, getScreenHeight())) {
+            if (!isFilling) {
+                redoMove();
+            }
         } else if (restart.collides(event, getScreenHeight())) {
             playSound(R.raw.click);
             if (BuildConfig.DEBUG_LEVELS) {
@@ -368,6 +427,9 @@ public class GameState extends State {
     private void triggerField(final int col, final int row) {
         filler = Filler.get(level, col, row, this);
         if (filler != null) {
+            undoStack.push(level.copyMap());
+            redoStack.clear();
+            updateUndoRedoIcons();
             stepsUsed.increment();
             playSound(R.raw.click);
             isFilling = true;
@@ -380,6 +442,82 @@ public class GameState extends State {
                 checkWon();
             });
             filler.fill();
+        }
+    }
+
+    private void undoMove() {
+        if (undoStack.isEmpty()) {
+            return;
+        }
+        if (won) {
+            clearWinState();
+        }
+        redoStack.push(level.copyMap());
+        level.restoreMap(undoStack.pop());
+        stepsUsed.decrement();
+        playSound(R.raw.click);
+        updateUndoRedoIcons();
+    }
+
+    private void redoMove() {
+        if (redoStack.isEmpty()) {
+            return;
+        }
+        undoStack.push(level.copyMap());
+        level.restoreMap(redoStack.pop());
+        stepsUsed.increment();
+        playSound(R.raw.click);
+        updateUndoRedoIcons();
+        checkWonAfterRedo();
+    }
+
+    private void clearWinState() {
+        won = false;
+        AnimationFactory.startScaleHide(stepsImproved, 0);
+        if (winMessage.isVisible()) {
+            winMessage.cancelAnimations();
+            TranslateAnimation outAnimation = new TranslateAnimation(winMessage, Animation.DURATION_SHORT, 0);
+            outAnimation.setTo(0, -getScreenWidth() * 0.5f);
+            outAnimation.setHideAfter(true);
+            outAnimation.start();
+        }
+    }
+
+    private void checkWonAfterRedo() {
+        boolean isWonPosition = true;
+        for (int r = 0; r < level.getHeight(); r++) {
+            for (int c = 0; c < level.getWidth(); c++) {
+                Field f = level.fieldAt(c, r);
+                if (Converter.convertColor(f.getModifier()) != null
+                        && f.getColor() != Converter.convertColor(f.getModifier())) {
+                    isWonPosition = false;
+                }
+            }
+        }
+        // Redo restores a previously seen position. Do not save steps or sounds again.
+        // Only show the win message again if this position is the winning one.
+        if (isWonPosition) {
+            won = true;
+            lastLevelState = LastLevelState.SOLVED;
+            boolean screenshotMode = BuildConfig.DEBUG && getPreferences().getBoolean("screenshotMode", false);
+            if (!screenshotMode) {
+                winMessage.setY(-getScreenWidth() * 0.5f);
+                winMessage.setVisible(true);
+                TranslateAnimation inAnimation = new TranslateAnimation(winMessage, Animation.DURATION_SHORT, 0);
+                inAnimation.setTo(0, (getScreenHeight() - winMessage.getHeight()) / 2);
+                inAnimation.start();
+            }
+        }
+    }
+
+    private void updateUndoRedoIcons() {
+        if (undo != null) {
+            undo.updateTextureCoordinates(TextureCoordinates.getFromBlocks(
+                    14, undoStack.isEmpty() ? 3 : 2, 15, undoStack.isEmpty() ? 4 : 3));
+        }
+        if (redo != null) {
+            redo.updateTextureCoordinates(TextureCoordinates.getFromBlocks(
+                    15, redoStack.isEmpty() ? 3 : 2, 16, redoStack.isEmpty() ? 4 : 3));
         }
     }
 
