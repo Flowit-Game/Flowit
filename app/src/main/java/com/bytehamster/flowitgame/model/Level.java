@@ -45,6 +45,28 @@ public class Level {
         }
     }
 
+    public Field[][] copyMap() {
+        int width = getWidth();
+        int height = getHeight();
+        Field[][] copy = new Field[width][height];
+        for (int col = 0; col < width; col++) {
+            for (int row = 0; row < height; row++) {
+                copy[col][row] = map[col][row].clone();
+            }
+        }
+        return copy;
+    }
+
+    public void restoreMap(Field[][] savedMap) {
+        int width = getWidth();
+        int height = getHeight();
+        for (int col = 0; col < width; col++) {
+            for (int row = 0; row < height; row++) {
+                map[col][row] = savedMap[col][row].clone();
+            }
+        }
+    }
+
     public Field fieldAt(int x, int y) {
         return map[x][y];
     }

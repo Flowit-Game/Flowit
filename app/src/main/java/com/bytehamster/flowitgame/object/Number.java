@@ -62,6 +62,20 @@ public class Number extends Drawable {
         this.value++;
     }
 
+    public void decrement() {
+        if (this.value > 0) {
+            this.value--;
+        }
+    }
+
+    public float getWidth() {
+        if (value == VALUE_NAN) {
+            return fontSize * 1.5f;
+        }
+        int digits = String.valueOf(value).length();
+        return fontSize * 1.5f * (0.6f * (digits - 1) + 1f);
+    }
+
     public void setFontSize(float size) {
         this.fontSize = size;
     }
